@@ -111,6 +111,10 @@ details summary{cursor:pointer;margin-bottom:7px}
 .downloads a{padding:8px;border:1px solid var(--line);border-radius:4px;background:var(--paper)}
 #review-controls{padding:12px;background:var(--paper);border:1px solid var(--line);margin:13px 0}
 #eligible,#status-history{font-size:12px;margin:8px 0;color:var(--soft)}
+#tray-downloads{flex-direction:column;align-items:flex-start;gap:4px}
+#tray-downloads .tray-purpose{font-size:12px;color:var(--soft);margin:0}
+#tray-downloads .tray-purpose strong{color:var(--ink)}
+#tray-downloads a.blocked{opacity:.45;pointer-events:none}
 #exchange-panel hr{border:0;border-top:1px solid var(--line);margin:20px 0}
 #exchange-panel form{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}
 dialog{width:min(550px,calc(100% - 25px));max-height:95vh;padding:18px;background:var(--paper);border:1px solid var(--line);border-radius:5px;color:var(--ink)}
@@ -122,5 +126,6 @@ dialog label{display:block;margin:9px 0}
 @media(max-width:760px){.workspace{grid-template-columns:minmax(0,1fr)}.capture-rail,.tool-rail{border:none;border-top:1px solid var(--line)}.capture-rail #capture-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:5px}.masthead{flex-wrap:wrap;gap:9px}.mast-actions{margin-left:0}}
 
 #control-patches{margin:9px 0;display:grid;gap:7px}
+.purpose-note{margin:2px 0 8px;padding:7px 8px;font-size:11px;line-height:1.45;color:var(--soft);background:#eef2e9;border:1px solid var(--line);border-radius:4px}
 .control-patch-fields{display:grid;gap:5px;grid-template-columns:1fr;min-width:0}
 .control-patch-fields > :is(button,select,input){width:100%}

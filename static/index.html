@@ -87,6 +87,8 @@
             <div id="status-history"></div>
           </section>
           <div class="downloads" id="tray-downloads" hidden>
+            <p class="tray-purpose">Saved purpose: <strong id="tray-purpose"></strong></p>
+            <p id="tray-purpose-note" class="tray-purpose"></p>
             <a id="download-coverage-mask">Download native coverage map</a>
             <a id="download-paired-measurements">Download paired measurements</a>
           </div>
@@ -119,6 +121,7 @@
       <select id="operation" aria-label="Measurement operation"></select>
       <div id="other-captures" class="field"></div>
       <div id="parameter-fields"></div>
+      <p id="purpose-note" class="purpose-note" hidden></p>
       <label id="saved-original-field" class="field" hidden><span id="saved-original-label">Saved measurement</span><select id="saved-original"></select></label>
       <div id="control-patches" hidden></div>
       <details><summary>Additional parameters</summary><label>Advanced options (JSON)<textarea id="advanced" rows="4" placeholder="{}"></textarea></label></details>

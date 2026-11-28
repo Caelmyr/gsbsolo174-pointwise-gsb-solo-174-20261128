@@ -18,6 +18,12 @@ const labels = {
   footprint_px:"Search footprint (px)", minimum_pixels:"Minimum pixels", reference_area_mm2:"Known area (mm²)",
   magenta_floor:"Copper tone colour cue", cyan_floor:"Cyan contrast", threshold_margin:"Cue ambiguity",
   minimum_clearance_mm:"Minimum image margin (mm)", maximum_blue_trace_cue:"Maximum blue trace cue",
+  purpose:"Tray window purpose",
+};
+const purposeTitles = {coverage:"Coverage only", paired:"Point-by-point comparison"};
+const purposeNotes = {
+  coverage:"Coverage only keeps this window for the native coverage map. Every original pixel must be measured at least once, and any pixel measured in both photos must stay within the saved light tolerance.",
+  paired:"Point-by-point comparison keeps the signed difference for every original pixel. Both photographs must measure the whole fixed window, and true differences beyond the tolerance stay confirmed.",
 };
 const palettes = {
   relief:"linear-gradient(90deg,#1a2632,#315856,#769071,#d2bd83,#fcf0ca)",
@@ -263,9 +269,11 @@ async function listSpots() {
 }
 function configureField(key, initial) {
   const label = make("label", itemLabel(key), "field");
-  const options = {descriptor:["blue_trace","copper_tone","shade"], model:["translation","rigid","affine"], palette:Object.keys(palettes)};
+  const options = {descriptor:["blue_trace","copper_tone","shade"], model:["translation","rigid","affine"], palette:Object.keys(palettes),
+    purpose:["coverage","paired"]};
   const entry = options[key] ? make("select") : make("input");
-  if (options[key]) entry.append(...options[key].map(value => option(value,value)));
+  if (options[key]) entry.append(...options[key].map(value => option(value, purposeTitles[value] || value)));
+  if (key === "purpose") entry.addEventListener("change", () => describePurpose(entry.value));
   if (typeof initial === "number") {
     entry.type = "number";
     entry.step = "any";
@@ -274,6 +282,15 @@ function configureField(key, initial) {
   entry.dataset.parameter = key;
   label.append(entry);
   return label;
+}
+function describePurpose(value) {
+  element("purpose-note").textContent = purposeNotes[value] || "";
+  element("purpose-note").hidden = !purposeNotes[value];
+}
+function savedWindowPurpose() {
+  const id = element("saved-original").value;
+  const item = state.results.find(result => result.id === id && result.operation === "tray-ledger");
+  return item?.report.guidance?.purpose;
 }
 function updateFields() {
   const tool = op();
@@ -292,7 +309,9 @@ function updateFields() {
     "surface-repeat":"Choose the saved patch or mark its corners.",
     "tray-row":"Mark two ends on a native detector row.",
   }[operation()] || instructions[tool.drawing];
-  element("parameter-fields").replaceChildren(...Object.entries(tool.defaults).map(([field, value]) => configureField(field,value)));
+  const fields = Object.entries(tool.defaults).filter(([key]) => !(key === "purpose" && operation() === "tray-repeat"));
+  element("parameter-fields").replaceChildren(...fields.map(([field, value]) => configureField(field,value)));
+  describePurpose(operation() === "tray-repeat" ? savedWindowPurpose() : tool.defaults.purpose);
   element("advanced").value = "";
   updateSavedOriginalField();
   const examples = {
@@ -367,10 +386,16 @@ function updateSavedOriginalField() {
   const select = element("saved-original");
   const previous = select.value;
   const available = state.results.filter(item => item.operation === config.source && item.report.guidance);
-  select.replaceChildren(option("", config.pairOriginal ? "Choose a saved tray window" : "Use the current outline"), ...available.map(item =>
-    option(item.id, item.report.captures[0].name + " · " + config.readout(item.report.guidance))
-  ));
+  select.replaceChildren(option("", config.pairOriginal ? "Choose a saved tray window" : "Use the current outline"), ...available.map(item => {
+    const guide = item.report.guidance;
+    const purpose = guide.purpose ? " · " + (purposeTitles[guide.purpose] || guide.purpose) : "";
+    return option(item.id, item.report.captures[0].name + " · " + config.readout(guide) + purpose);
+  }));
   if (available.some(item => item.id === previous)) select.value = previous;
+  if (operation() === "tray-repeat") {
+    select.onchange = () => describePurpose(savedWindowPurpose());
+    describePurpose(savedWindowPurpose());
+  }
 }
 
 function useSavedOriginal(params) {
@@ -558,11 +583,27 @@ async function showFinding(id) {
   metrics(element("saved-stats"), data.report.statistics);
   reportData(element("saved-data"), data.report);
   const trayDownloads = element("tray-downloads");
-  trayDownloads.hidden = !data.report.tray_window;
+  const window = data.operation === "tray-repeat" && purposeTitles[data.report.tray_window?.purpose]
+    ? data.report.tray_window : null;
+  trayDownloads.hidden = !window;
   if (!trayDownloads.hidden) {
-    element("download-coverage-mask").href = resURL(id,"coverage.png");
-    element("download-paired-measurements").href = resURL(id,"table.csv") + "?name=pairs";
-    element("download-paired-measurements").hidden = !data.report.pairs.length;
+    const purpose = window.purpose;
+    const confirmed = data.review.decision?.status === "verified" && data.review.eligibility.eligible;
+    element("tray-purpose").textContent = purposeTitles[purpose];
+    const coverage = element("download-coverage-mask");
+    const paired = element("download-paired-measurements");
+    coverage.hidden = purpose !== "coverage";
+    paired.hidden = purpose !== "paired";
+    coverage.href = resURL(id,"coverage.png");
+    paired.href = resURL(id,"table.csv") + "?name=pairs";
+    for (const link of [coverage, paired]) {
+      link.classList.toggle("blocked", !confirmed);
+      link.setAttribute("aria-disabled", String(!confirmed));
+    }
+    element("tray-purpose-note").textContent = (purpose === "coverage"
+      ? "Only the recorded coverage finding's detector mask is offered. Missing and conflicting pixels stay listed at their original positions."
+      : "Only the point-by-point table with signed repeat-minus-first differences is offered.")
+      + (confirmed ? "" : " Verify this finding for its saved purpose before downloading this art.");
   }
   updateEvidenceLinks();
   paintFindings();

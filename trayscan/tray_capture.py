@@ -6,7 +6,13 @@ from .colour import luminance_from_frame
 from .cover import share, summaries
 from .export import REPORT_ROWS_LIMIT
 from .spatial import image_points, read_polygon, rectangle
-from .values import InputError, integer, rounded, sequence, value_range
+from .values import InputError, integer, member, rounded, sequence, value_range
+
+
+COVERAGE_PURPOSE = "coverage"
+PAIRED_PURPOSE = "paired"
+PURPOSES = (COVERAGE_PURPOSE, PAIRED_PURPOSE)
+PURPOSE_TITLES = {COVERAGE_PURPOSE: "Coverage only", PAIRED_PURPOSE: "Point-by-point comparison"}
 
 
 def same_raster(current, source):
@@ -34,6 +40,10 @@ def agreement_limit(params):
     return value_range(params.get("agreement_limit",.08),"Allowed same-site original light difference",0.,1.)
 
 
+def recorded_purpose(params):
+    return member(params.get("purpose",COVERAGE_PURPOSE),PURPOSES,"Tray window purpose")
+
+
 def reopen_box(frame,saved):
     if saved.get("grid")!=list(frame.shape) or saved.get("orientation")!=frame.metadata.orientation:
         raise InputError("Choose a repeat with the same raster as the saved tray.")
@@ -50,6 +60,7 @@ def pass_ledger(frame,params):
     light,native=luminance_from_frame(frame)
     seen=inside&native
     actual=light[seen]
+    purpose=recorded_purpose(params)
     return {
         "title":"Tray window ledger","annotation":outline,
         "statistics":{
@@ -58,16 +69,94 @@ def pass_ledger(frame,params):
             "mean_original_light":rounded(actual.mean(),6) if len(actual) else None,
         },
         "guidance":{"grid":list(frame.shape),"orientation":frame.metadata.orientation,
-                    "scale_mm":frame.metadata.mm_per_pixel,"bounds_xyxy":bounds,"agreement_limit":agreement_limit(params)},
-        "legend":"Save the selected tray window and report the measured native support.",
+                    "scale_mm":frame.metadata.mm_per_pixel,"bounds_xyxy":bounds,"agreement_limit":agreement_limit(params),
+                    "purpose":purpose,"purpose_label":PURPOSE_TITLES[purpose]},
+        "legend":"Save the selected tray window with its purpose and report the measured native support.",
     },{"main":np.where(seen,light,np.nan),"support":seen,"selection":seen,"uncertain":inside&~native}
+
+
+def positions(rows,maximum=8):
+    listed=", ".join(f"({row['original_x']}, {row['original_y']})" for row in rows[:maximum])
+    return listed+(" and %d more"%(len(rows)-maximum) if len(rows)>maximum else "")
+
+
+def paired_evidence(a,a_valid,b,b_valid,inside,limit,purpose):
+    """Reopen a fixed window on two real captures and apply the recorded purpose's rule."""
+    first=inside&a_valid
+    second=inside&b_valid
+    union=first|second
+    paired=first&second
+    expected=int(inside.sum())
+    uncovered=int((inside&~union).sum())
+    conflict=paired&(np.abs(b-a)>limit)
+    gaps=inside&~union if purpose==COVERAGE_PURPOSE else inside&~paired
+    missing=[]
+    rows,columns=np.nonzero(gaps)
+    for y,x in zip(rows,columns,strict=True):
+        missing.append({"original_x":int(x),"original_y":int(y),
+                        "source_measured":bool(first[y,x]),"repeat_measured":bool(second[y,x])})
+    conflicts=[]
+    rows,columns=np.nonzero(conflict)
+    for y,x in zip(rows,columns,strict=True):
+        conflicts.append({"original_x":int(x),"original_y":int(y),
+                          "source_light":rounded(a[y,x],8),"repeat_light":rounded(b[y,x],8),
+                          "difference":rounded(b[y,x]-a[y,x],8),"outside_agreement":True})
+    source_share=share(first.sum(),expected)
+    repeat_share=share(second.sum(),expected)
+    first_missing=int((inside&~first).sum())
+    second_missing=int((inside&~second).sum())
+    problems=[]
+    if purpose==COVERAGE_PURPOSE:
+        if uncovered:
+            problems.append(f"{uncovered} original pixel(s) in the fixed box have no measured photograph at original {positions(missing)}")
+        if conflicts:
+            problems.append(f"{len(conflicts)} measured pair(s) differ beyond the saved tolerance at original {positions(conflicts)}; a coverage map cannot hide that evidence")
+        usable=not uncovered and not conflicts
+        reason=(
+            "Every original pixel in the fixed box was measured at least once and no measured pair conflicts with the saved tolerance."
+            if usable else "; ".join(problems)
+        )
+    else:
+        if first_missing or second_missing:
+            problems.append(
+                f"{first_missing} pixel(s) are unmeasured in the first photograph and {second_missing} in the second "
+                f"at original {positions(missing)}"
+            )
+        usable=first_missing==0 and second_missing==0
+        reason=(
+            "Both photographs measured every original pixel of the fixed box; the signed differences are kept as recorded."
+            if usable else "; ".join(problems)+"; the full point-by-point table cannot be completed."
+        )
+    statistics={
+        "expected_window_pixels":expected,"source_window_pixels":int(first.sum()),
+        "repeat_window_pixels":int(second.sum()),"covered_at_least_once":int(union.sum()),
+        "measured_in_both":int(paired.sum()),"native_conflicts":int(conflict.sum()),
+        "source_only":int((first&~second).sum()),"repeat_only":int((second&~first).sum()),
+        "not_measured":uncovered,
+        "source_coverage":source_share,"repeat_coverage":repeat_share,
+        "coverage_share":share(union.sum(),expected),
+        "largest_absolute_difference":rounded(np.abs(b[paired]-a[paired]).max(),8) if paired.any() else None,
+    }
+    return observations(statistics,missing,conflicts,usable,reason,purpose,gaps)
+
+
+def observations(statistics,missing,conflicts,usable,reason,purpose,gaps=None):
+    return {
+        "statistics":statistics,
+        "decision":{"usable":bool(usable),"reason":reason},
+        "missing":missing,"conflicts":conflicts,"gaps":gaps,
+        "tray_window":{"purpose":purpose,"purpose_label":PURPOSE_TITLES[purpose]},
+    }
 
 
 def measurements(current,source,params):
     same_raster(current,source)
+    if np.array_equal(current.rgb,source.rgb) and np.array_equal(current.valid,source.valid):
+        raise InputError("Use two separate real photographs; one picture cannot stand in for both passes.")
     selected=params.get("window_finding")
     bounds=reopen_box(current,selected) if selected is not None else footprint(current,params)
     limit=agreement_limit(selected if selected is not None else params)
+    purpose=recorded_purpose(selected if selected is not None else params)
     inside,outline=box_support(current.shape,bounds)
     if int(inside.sum())>REPORT_ROWS_LIMIT:
         raise InputError("Use a tray window no larger than the native paired-table export limit.")
@@ -78,8 +167,7 @@ def measurements(current,source,params):
     union=first|second
     paired=first&second
     change=np.where(paired,b-a,np.nan)
-    absolute=np.abs(change)
-    conflict=paired&(absolute>limit)
+    conflict=paired&(np.abs(change)>limit)
     counts=first.astype(np.uint8)+second.astype(np.uint8)
     table=[]
     rows,columns=np.nonzero(paired)
@@ -89,22 +177,22 @@ def measurements(current,source,params):
             "repeat_light":rounded(b[y,x],8),"difference":rounded(change[y,x],8),
             "outside_agreement":bool(conflict[y,x]),
         })
-    return {
+    evidence=paired_evidence(a,a_valid,b,b_valid,inside,limit,purpose)
+    report={
         "title":"Tray pair review","annotation":outline,
-        "statistics":{
-            "expected_window_pixels":int(inside.sum()),"source_window_pixels":int(first.sum()),
-            "repeat_window_pixels":int(second.sum()),"covered_at_least_once":int(union.sum()),
-            "measured_in_both":int(paired.sum()),"native_conflicts":int(conflict.sum()),
-            "source_only":int((first&~second).sum()),
-            "repeat_only":int((second&~first).sum()),
-            "not_measured":int((inside&~union).sum()),
-            "largest_absolute_difference":rounded(absolute[paired].max(),8) if paired.any() else None,
-            "coverage_share":share(union.sum(),inside.sum()),
-        },
-        "pairs":table,"tray_window":{"bounds_xyxy":bounds,"agreement_limit":limit},
+        "statistics":evidence["statistics"],
+        "pairs":table,
+        "missing":evidence["missing"],
+        "conflicts":evidence["conflicts"],
+        "decision":evidence["decision"],
+        "tray_window":{"bounds_xyxy":bounds,"agreement_limit":limit,
+                       "purpose":purpose,"purpose_label":PURPOSE_TITLES[purpose]},
         "legend":"Coverage uses measured presence. The paired table keeps signed original differences, including disagreements.",
-    },{"main":np.where(union,counts,np.nan),"support":union,
-        "selection":paired,"uncertain":inside&~union,"edge":conflict}
+    }
+    return report,{"main":np.where(union,counts,np.nan),"support":union,"paired":paired,
+        "source_measured":first,"repeat_measured":second,
+        "conflict":conflict,"missing":evidence["gaps"],
+        "selection":paired,"uncertain":inside&~union}
 
 
 def material_islands(frame,params):

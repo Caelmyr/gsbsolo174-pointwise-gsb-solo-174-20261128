@@ -6,6 +6,7 @@ import os
 import json
 import re
 
+import numpy as np
 from flask import Flask, g, jsonify, make_response, request, send_file
 from werkzeug.exceptions import RequestEntityTooLarge
 
@@ -20,7 +21,7 @@ from .survey_index import GROUPS, REVIEW_OPTIONS, event_timeline, search_saved
 from .operations import TOOLS, compute, known_operation, reproduce
 from .colour import inspect_point
 from .render import LAYERS, PALETTES, inspection_view, png_bytes, result_image
-from .reviews import change_status, review_directory
+from .reviews import change_status, eligibility, review_directory
 from .spot_sheet import contact_sheet, replay_spots
 from .store import BrokenEvidence, MissingRecord, StaleRecord, WorkspaceStore
 from .values import InputError, boolean, integer, mapping, sequence, text_value
@@ -60,6 +61,42 @@ def image_response(rgb, used=None):
 def download(data, mime, name):
     safe = re.sub(r"[^a-zA-Z0-9_.-]+", "-", name).strip("-")[:115] or "evidence"
     return send_file(BytesIO(data), mimetype=mime, as_attachment=True, download_name=safe)
+
+
+def verified_tray_window(store, result):
+    if result.operation != "tray-repeat":
+        raise InputError("Choose a saved native tray pair finding.")
+    store.verify_result_sources(result)
+    window = result.report.get("tray_window")
+    if not isinstance(window, dict) or window.get("purpose") not in ("coverage", "paired"):
+        raise InputError("This saved finding has no recorded tray window purpose. Save it again from Tray window ledger with its purpose.")
+    return window
+
+
+def approved_tray_result(store, result):
+    window = verified_tray_window(store, result)
+    history = store.review_history(result.id)
+    decided = history[-1] if history else None
+    if decided is None or decided["status"] != "verified":
+        raise InputError("Verify this finding for its recorded purpose before downloading the tray evidence.")
+    permission = eligibility(result, store.load_result_arrays(result))
+    if not permission["eligible"]:
+        raise InputError(permission["reason"])
+    return window
+
+
+def coverage_mask(arrays, window):
+    bounds = window.get("bounds_xyxy")
+    support = np.asarray(arrays["support"], dtype=bool)
+    height, width = support.shape
+    if not isinstance(bounds, list) or len(bounds) != 4 or not all(isinstance(item, int) for item in bounds):
+        raise BrokenEvidence("The saved tray window has no readable original bounds.")
+    left, top, right, bottom = bounds
+    if not 0 <= left <= right < width or not 0 <= top <= bottom < height:
+        raise BrokenEvidence("The saved tray window lies outside the original capture grid.")
+    if np.any(support[:top]) or np.any(support[bottom + 1 :]) or np.any(support[:, :left]) or np.any(support[:, right + 1 :]):
+        raise BrokenEvidence("The saved coverage mask extends beyond the fixed tray window.")
+    return support.astype("uint8") * 255
 
 
 def create_app(data_root=None):
@@ -253,16 +290,19 @@ def create_app(data_root=None):
     @app.get("/api/results/<result_id>/coverage.png")
     def tray_coverage_png(result_id):
         result = store.find_result(result_id)
-        if result.operation != "tray-repeat":
-            raise InputError("Choose a saved native tray pair finding.")
-        store.verify_result_sources(result)
-        original = store.load_result_arrays(result)["support"].astype("uint8") * 255
-        return download(png_bytes(original), "image/png", "native-tray-coverage.png")
+        window = approved_tray_result(store, result)
+        if window.get("purpose") != "coverage":
+            raise InputError("This saved tray window was recorded for point-by-point comparison, not coverage.")
+        return download(png_bytes(coverage_mask(store.load_result_arrays(result), window)), "image/png", "native-tray-coverage.png")
 
     @app.get("/api/results/<result_id>/table.csv")
     def evidence_table(result_id):
         result = store.find_result(result_id)
         table = request.args.get("name", "statistics")
+        if table == "pairs":
+            window = approved_tray_result(store, result)
+            if window.get("purpose") != "paired":
+                raise InputError("This saved tray window was recorded for coverage only; it has no approved paired table.")
         rows = encoded_csv(result.report, table)
         return download(rows, "text/csv", result.operation + "-" + table + ".csv")
 

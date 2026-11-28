@@ -32,9 +32,9 @@ class Operation:
 
 TOOLS = OrderedDict([
     ("tray-ledger", Operation("Tray window ledger", "Tray scans", 1, 1, "line", tray_capture.pass_ledger,
-                              {"agreement_limit":.08}, "selection", "linear light")),
+                              {"agreement_limit":.08,"purpose":"coverage"}, "selection", "linear light")),
     ("tray-repeat", Operation("Tray pair review", "Tray scans", 2, 2, "line", tray_capture.measurements,
-                              {"agreement_limit":.08}, "selection", "original support count")),
+                              {"agreement_limit":.08,"purpose":"paired"}, "selection", "original support count")),
     ("tray-row", Operation("Original tray row", "Tray scans", 1, 1, "line", tray_capture.tray_row,
                            {}, "path", "linear light")),
     ("tray-islands", Operation("Original tray material islands", "Tray scans", 1, 1, "polygon", tray_capture.material_islands,
