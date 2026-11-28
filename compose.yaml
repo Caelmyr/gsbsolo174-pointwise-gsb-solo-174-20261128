@@ -1,0 +1,15 @@
+name: trayscan-177
+services:
+  workbench:
+    build: .
+    image: trayscan-inspection:177
+    init: true
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:${TRAYSCAN_PORT:-8243}:8080"
+    environment:
+      TRAYSCAN_DATA: /data
+    volumes:
+      - survey-evidence:/data
+volumes:
+  survey-evidence:
