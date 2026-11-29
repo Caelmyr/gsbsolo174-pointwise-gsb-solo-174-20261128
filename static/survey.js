@@ -18,6 +18,13 @@ const labels = {
   footprint_px:"Search footprint (px)", minimum_pixels:"Minimum pixels", reference_area_mm2:"Known area (mm²)",
   magenta_floor:"Copper tone colour cue", cyan_floor:"Cyan contrast", threshold_margin:"Cue ambiguity",
   minimum_clearance_mm:"Minimum image margin (mm)", maximum_blue_trace_cue:"Maximum blue trace cue",
+  balance_tolerance:"Allowed relative torque mismatch",
+  feasible:"Balanced assembly exists", assemblies_found:"Plans found", options_truncated:"Plan list truncated",
+  labels_retained:"Old labels retained", top_rod:"Top rod", total_mobile_mass_g:"Total mobile mass (g)",
+  worst_relative_mismatch:"Worst torque mismatch", stone_count:"Stone samples", rod_count:"Rods",
+  label_count:"Old labels", checks_passed:"Rods confirmed", wrong_clasp:"Wrong clasp",
+  wrong_hang:"Wrong hanging piece", illegible_positions:"Illegible positions",
+  all_evidence_confirmed:"All evidence confirmed",
 };
 const palettes = {
   relief:"linear-gradient(90deg,#1a2632,#315856,#769071,#d2bd83,#fcf0ca)",
@@ -291,6 +298,8 @@ function updateFields() {
     "surface-ledger":"Mark opposite corners of a tray reference patch.",
     "surface-repeat":"Choose the saved patch or mark its corners.",
     "tray-row":"Mark two ends on a native detector row.",
+    "mobile-ledger":"Paste the work card (stones, rods, holes, labels) in Additional parameters, then preview or save the assembly plan.",
+    "mobile-repeat":"Choose the delivered assembly ledger, then add the per-rod receiving observations in Additional parameters.",
   }[operation()] || instructions[tool.drawing];
   element("parameter-fields").replaceChildren(...Object.entries(tool.defaults).map(([field, value]) => configureField(field,value)));
   element("advanced").value = "";
@@ -305,9 +314,12 @@ function updateFields() {
     "surface-ledger":{points:[[61,71],[139,106]]},
     "surface-repeat":{points:[[61,71],[139,106]]},
     "tray-row":{points:[[51,151],[410,151]]},
+    "mobile-repeat":{observations:[{rod:"R-01",orientation:"card-side-up",
+      left:{hole_code:"R01-L3",distance_mm:80,hangs_id:"S-01"},
+      right:{hole_code:"R01-R3",distance_mm:90,hangs_id:"S-02"}}]},
   };
   element("advanced").placeholder = JSON.stringify(examples[operation()] || {});
-  configureControlPatches(state.current?.measurement.synthetic && examples[operation()]);
+  configureControlPatches((state.current?.measurement.synthetic && examples[operation()]) || null);
   const others = state.captures.filter(item => item.id !== state.current?.id);
   const extra = element("other-captures");
   if (tool.maximum === 2 && !savedInput[operation()]?.pairOriginal) {
@@ -339,16 +351,29 @@ function updateFields() {
 function configureControlPatches(example) {
   const container = element("control-patches");
   container.replaceChildren();
-  container.hidden = !example;
-  if (!example) return;
-  const demo = make("button", "Load exercise positions");
-  demo.type = "button";
-  demo.addEventListener("click", () => {
-    element("advanced").value = JSON.stringify(example,null,2);
-    element("clear-marks").click();
-    notice("Exercise positions loaded.");
-  });
-  container.append(demo);
+  const mobileCard = operation() === "mobile-ledger";
+  container.hidden = !example && !mobileCard;
+  if (!example && !mobileCard) return;
+  if (example) {
+    const demo = make("button", "Load exercise positions");
+    demo.type = "button";
+    demo.addEventListener("click", () => {
+      element("advanced").value = JSON.stringify(example,null,2);
+      element("clear-marks").click();
+      notice("Exercise positions loaded.");
+    });
+    container.append(demo);
+  }
+  if (mobileCard) {
+    const card = make("button", "Load exercise work card");
+    card.type = "button";
+    card.addEventListener("click", async () => {
+      const data = await fetchJSON("/api/mobile/example-card.json");
+      element("advanced").value = JSON.stringify(data,null,2);
+      notice("Exercise work card loaded; preview to plan the assembly.");
+    });
+    container.append(card);
+  }
 }
 
 const savedInput = {
@@ -356,6 +381,8 @@ const savedInput = {
     readout:guide => "native tray box " + guide.bounds_xyxy.join(", ")},
   "surface-repeat": {source:"surface-ledger", parameter:"surface_finding", label:"Saved tray patch",
     readout:guide => "surface " + guide.bounds_xyxy.join(", ")},
+  "mobile-repeat": {source:"mobile-ledger", parameter:"assembly_finding", label:"Delivered assembly ledger",
+    readout:guide => (guide.selected_plan || "plan") + " · " + (guide.card?.card_id || "work card")},
 };
 
 function updateSavedOriginalField() {
@@ -367,7 +394,9 @@ function updateSavedOriginalField() {
   const select = element("saved-original");
   const previous = select.value;
   const available = state.results.filter(item => item.operation === config.source && item.report.guidance);
-  select.replaceChildren(option("", config.pairOriginal ? "Choose a saved tray window" : "Use the current outline"), ...available.map(item =>
+  const placeholder = config.pairOriginal ? "Choose a saved tray window"
+    : operation() === "mobile-repeat" ? "Choose the delivered assembly ledger" : "Use the current outline";
+  select.replaceChildren(option("", placeholder), ...available.map(item =>
     option(item.id, item.report.captures[0].name + " · " + config.readout(item.report.guidance))
   ));
   if (available.some(item => item.id === previous)) select.value = previous;
@@ -376,7 +405,10 @@ function updateSavedOriginalField() {
 function useSavedOriginal(params) {
   const config = savedInput[operation()];
   const id = element("saved-original").value;
-  if (!config || !id) return;
+  if (!config || !id) {
+    if (config && operation() === "mobile-repeat") throw new Error("Choose the delivered assembly ledger to repeat.");
+    return;
+  }
   const item = state.results.find(result => result.id === id && result.operation === config.source);
   const source = state.captures.find(capture => capture.id === item?.captures[0]);
   const guide = item?.report.guidance;
@@ -460,6 +492,48 @@ function profileChart(item) {
   draw.stroke();
   return canvas;
 }
+function statusBadge(status) {
+  const badge = make("span", status.replaceAll("_", " "), "check-badge check-" + status);
+  return badge;
+}
+function planOptionsBlock(rows) {
+  const detail = make("details", undefined, "data-block");
+  detail.open = true;
+  detail.append(make("summary", "Assembly plans · " + rows.length));
+  for (const row of rows) {
+    const card = make("div", undefined, "plan-card" + (row.selected ? " plan-selected" : ""));
+    const head = make("div", undefined, "plan-head");
+    head.append(make("strong", row.plan_id + " · top rod " + row.top_rod));
+    if (row.selected) head.append(make("span", "delivered", "check-badge check-ok"));
+    card.append(head);
+    const kept = row.labels_retained.length
+      ? "Old labels kept: " + row.labels_retained.join(", ") : "No old label pair kept directly";
+    card.append(make("p", kept));
+    if (row.other_label_pair_cohung.length)
+      card.append(make("p", "Other label pair still hung together: " + row.other_label_pair_cohung.join(", ")));
+    card.append(make("small", "Worst relative torque mismatch " + row.worst_relative_mismatch
+      + " · total " + row.total_mobile_mass_g + " g"));
+    detail.append(card);
+  }
+  return detail;
+}
+function receivingBlock(rows) {
+  const detail = make("details", undefined, "data-block");
+  detail.open = true;
+  detail.append(make("summary", "Per-rod receiving checks · " + rows.length));
+  for (const row of rows) {
+    const card = make("div", undefined, "receiving-card");
+    const head = make("div", undefined, "plan-head");
+    head.append(make("strong", "Rod " + row.rod), statusBadge(row.status));
+    card.append(head, make("p", row.detail));
+    if (row.expected_left_hole !== undefined)
+      card.append(make("small", "Left: original hole " + valueLabel(row.expected_left_hole)
+        + " carrying " + row.expected_left_hangs + " · Right: original hole "
+        + valueLabel(row.expected_right_hole) + " carrying " + row.expected_right_hangs));
+    detail.append(card);
+  }
+  return detail;
+}
 function reportData(target, report) {
   const result = [];
   if (report.legend) result.push(make("p",report.legend));
@@ -468,8 +542,11 @@ function reportData(target, report) {
     const profile = profileChart(report.profile);
     if (profile) result.push(profile);
   }
+  if (report.options?.length) result.push(planOptionsBlock(report.options));
+  if (report.receiving_checks?.length) result.push(receivingBlock(report.receiving_checks));
   for (const [key, rows] of Object.entries(report)) {
-    if (key === "captures" || !Array.isArray(rows) || !rows.length || Array.isArray(rows[0]) || typeof rows[0] !== "object") continue;
+    if (key === "captures" || key === "options" || key === "receiving_checks"
+        || !Array.isArray(rows) || !rows.length || Array.isArray(rows[0]) || typeof rows[0] !== "object") continue;
     const detail = make("details",undefined,"data-block");
     const summary = make("summary",itemLabel(key) + " · " + rows.length);
     const content = make("div",undefined,"table-scroll");

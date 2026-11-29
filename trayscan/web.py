@@ -15,6 +15,7 @@ from .export import capture_uploads, encoded_csv, fields_for, graphic, grid_csv
 from .frame import Scene, from_upload
 from .fieldreport import field_sheets
 from .intake import commit_capture_batch, example_manifest, stage_capture_batch
+from .mobile_demo import DEMO_CARD
 from .restore import create_restored_survey, receipt
 from .survey_index import GROUPS, REVIEW_OPTIONS, event_timeline, search_saved
 from .operations import TOOLS, compute, known_operation, reproduce
@@ -300,6 +301,11 @@ def create_app(data_root=None):
     def intake_example():
         data = json.dumps(example_manifest(), ensure_ascii=False, indent=2).encode("utf-8")
         return download(data, "application/json", "captures.json")
+
+    @app.get("/api/mobile/example-card.json")
+    def mobile_example_card():
+        data = json.dumps({"card": DEMO_CARD}, ensure_ascii=False, indent=2).encode("utf-8")
+        return download(data, "application/json", "trayscan-mobile-work-card.json")
 
     @app.post("/api/workspaces/<workspace_id>/intake/preview")
     def prepare_intake(workspace_id):

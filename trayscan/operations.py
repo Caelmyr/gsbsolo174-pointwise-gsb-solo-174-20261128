@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import colour, colour_change, cover, contours, inlets, lineaments, tray_capture, tray_surface, mosaic, patch_grid, native_check, objects, optical_quality, quality, reflectance, registration, render, routes, scale, texture, transects
+from . import colour, colour_change, cover, contours, inlets, lineaments, mobile, tray_capture, tray_surface, mosaic, patch_grid, native_check, objects, optical_quality, quality, reflectance, registration, render, routes, scale, texture, transects
 from .store import hash_data, json_text
 from .values import InputError, mapping, record_id, sequence
 
@@ -49,6 +49,10 @@ TOOLS = OrderedDict([
                                 {"cell_px":14}, "selection", "Lab lightness")),
     ("surface-pair", Operation("Paired native tray appearance", "Tray surfaces", 2, 2, "polygon", tray_surface.pair_surface,
                                 {"surface_change":.10}, "selection", "linear light difference")),
+    (mobile.BALANCE_TOOL, Operation("Tray mobile assembly ledger", "Tray assembly", 1, 1, "none", mobile.mobile_ledger,
+                                {"balance_tolerance":.005}, None, "balance torque g·mm")),
+    (mobile.REPEAT_TOOL, Operation("Tray mobile assembly repeat", "Tray assembly", 1, 1, "none", mobile.mobile_repeat,
+                                {}, None, "receiving acceptance")),
     ("transect", Operation("Cross-boundary profile", "Inspection scan", 1, 1, "line", transects.transect,
                           {"spacing_mm": .012, "half_width_mm": .024, "blue_trace_threshold": .02, "min_change": .019}, "edge", "relative cue")),
     ("boundary-compare", Operation("Compare boundary transects", "Inspection scan", 2, 2, "line", transects.boundary_difference,

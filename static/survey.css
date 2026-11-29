@@ -100,6 +100,16 @@ details summary{cursor:pointer;margin-bottom:7px}
 .table-scroll{overflow:auto;max-height:270px}
 .data-block :is(th,td){padding:5px;text-align:left;border-top:1px solid var(--line);white-space:nowrap}
 .profile-chart{display:block;width:100%;height:92px;background:#382f56;border-radius:3px;margin-top:8px}
+.plan-card,.receiving-card{border:1px solid var(--line);border-radius:5px;padding:9px 11px;margin:7px 0;background:var(--paper)}
+.plan-selected{border-color:var(--accent);background:#eef3ec}
+.plan-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.plan-card p,.receiving-card p{font-size:12px;margin:5px 0;color:var(--ink)}
+.plan-card small,.receiving-card small{color:var(--soft)}
+.check-badge{padding:2px 8px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;white-space:nowrap}
+.check-ok{background:#dcebdd;color:#275130;border:1px solid #93bd99}
+.check-wrong_clasp{background:#f6ddd4;color:#7c3520;border:1px solid #d59a86}
+.check-wrong_hang{background:#f7e8c9;color:#7a5a17;border:1px solid #d9bd7e}
+.check-illegible_position{background:#e2e0ee;color:#42406b;border:1px solid #aaa6cf}
 .section-head{margin:16px 0}
 .findings{display:flex;gap:7px;flex-wrap:wrap}
 .findings [aria-pressed=true]{border-color:#b78a72;background:var(--foam)}
