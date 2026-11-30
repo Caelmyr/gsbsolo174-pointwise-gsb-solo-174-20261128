@@ -49,7 +49,17 @@ CREATE TABLE IF NOT EXISTS spot(
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS spots_by_capture ON spot(capture_id);
+CREATE TABLE IF NOT EXISTS sieve_order(
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspace(id),
+  capture_id TEXT NOT NULL REFERENCES capture(id),
+  title TEXT NOT NULL, specification TEXT NOT NULL, created_at TEXT NOT NULL,
+  receipt TEXT, receipt_recorded_at TEXT
+);
+CREATE INDEX IF NOT EXISTS sieve_orders_by_workspace ON sieve_order(workspace_id);
 """
+
+
+SIEVE_ORDER_LIMIT = 40
 
 
 class MissingRecord(KeyError):
@@ -463,3 +473,55 @@ class WorkspaceStore:
         with closing(self.connect()) as conn:
             rows = conn.execute("SELECT * FROM review WHERE result_id=? ORDER BY revision", (result.id,)).fetchall()
         return [dict(row) for row in rows]
+
+    def create_sieve_order(self, workspace_id, capture_id, title, specification):
+        workspace = record_id(workspace_id, "survey")
+        capture = record_id(capture_id, "capture")
+        self.find_workspace(workspace)
+        self.find_capture(capture, workspace)
+        title = text_value(title, "Sieve order name", 100)
+        with self.transaction() as conn:
+            count = conn.execute("SELECT count(*) FROM sieve_order WHERE workspace_id=?", (workspace,)).fetchone()[0]
+            if count >= SIEVE_ORDER_LIMIT:
+                raise InputError("This survey has reached its sieve order limit.")
+            identity = uuid4().hex
+            conn.execute(
+                "INSERT INTO sieve_order (id,workspace_id,capture_id,title,specification,created_at) VALUES (?,?,?,?,?,?)",
+                (identity, workspace, capture, title, json_text(specification), now_iso()),
+            )
+        return self.find_sieve_order(identity)
+
+    def list_sieve_orders(self, workspace_id):
+        workspace = record_id(workspace_id, "survey")
+        self.find_workspace(workspace)
+        with closing(self.connect()) as conn:
+            rows = conn.execute(
+                "SELECT * FROM sieve_order WHERE workspace_id=? ORDER BY created_at DESC,id", (workspace,)
+            ).fetchall()
+        return [self._sieve_row(row) for row in rows]
+
+    def find_sieve_order(self, order_id):
+        key = record_id(order_id, "sieve order")
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT * FROM sieve_order WHERE id=?", (key,)).fetchone()
+        if row is None:
+            raise MissingRecord("The sieve order no longer exists.")
+        return self._sieve_row(row)
+
+    @staticmethod
+    def _sieve_row(row):
+        item = dict(row)
+        item["specification"] = json.loads(item["specification"])
+        item["receipt"] = json.loads(item["receipt"]) if item["receipt"] else None
+        return item
+
+    def save_sieve_receipt(self, order_id, receipt):
+        key = record_id(order_id, "sieve order")
+        with self.transaction() as conn:
+            cursor = conn.execute(
+                "UPDATE sieve_order SET receipt=?, receipt_recorded_at=? WHERE id=?",
+                (json_text(receipt), now_iso(), key),
+            )
+            if not cursor.rowcount:
+                raise MissingRecord("The sieve order no longer exists.")
+        return self.find_sieve_order(key)

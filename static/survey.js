@@ -1,7 +1,7 @@
 "use strict";
 
 const element = id => document.getElementById(id);
-const state = { workspaces: [], captures: [], survey: null, current: null, spots: [], tools: {}, points: [], pixel: null, results: [], active: null, tab: "measure", batch: null };
+const state = { workspaces: [], captures: [], survey: null, current: null, spots: [], tools: {}, points: [], pixel: null, results: [], active: null, tab: "measure", batch: null, sieveIslands: [], sievePositive: new Set(), sievePreview: null, sieveOrders: [], sieveActive: null };
 const labels = {
   minimum_cover:"Required coverage", min_coverage:"Required scale support",
   minimum_support:"Required image support", blue_trace_threshold:"Blue trace-cue threshold",
@@ -25,7 +25,7 @@ const palettes = {
   gray:"linear-gradient(90deg,#161719,#f8f8f8)",
   moss:"linear-gradient(90deg,#0a181a,#167053,#abc069,#f9efa7)",
 };
-const tabs = ["measure", "results", "exchange"];
+const tabs = ["measure", "results", "sieve", "exchange"];
 
 const fetchJSON = async (url, opts = {}) => {
   const response = await fetch(url, opts);
@@ -114,6 +114,13 @@ async function loadSurvey(id, selected) {
     updateFields();
   }
   await listFindings();
+  paintSieveCaptures();
+  state.sieveIslands = [];
+  state.sievePositive = new Set();
+  state.sievePreview = null;
+  paintSieveIslands();
+  renderSievePreview(null);
+  await listSieveOrders();
   remember();
 }
 function remember() {
@@ -634,6 +641,9 @@ click("new-survey",() => element("survey-dialog").showModal());
 click("upload-capture",() => element("upload-dialog").showModal());
 click("save-spot",() => element("spot-dialog").showModal());
 for (const key of tabs) click(key + "-tab",() => showTab(key));
+click("sieve-detect", detectSieveIslands);
+click("sieve-preview", previewSieveOrder);
+element("sieve-form").addEventListener("submit", ev => saveSieveOrder(ev).catch(err));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click",() => element(button.dataset.close).close());
 click("preview",() => measure(false));
 click("save",() => measure(true));
@@ -730,4 +740,276 @@ async function boot() {
   try { recent = JSON.parse(localStorage.getItem("trayscan-last")); } catch {}
   if (recent?.survey && state.workspaces.some(item => item.id === recent.survey)) await loadSurvey(recent.survey,recent.capture);
 }
+
+function sieveParams() {
+  return {
+    sample_light_limit: Number(element("sieve-light").value),
+    minimum_pixels: Number(element("sieve-min").value),
+  };
+}
+
+function paintSieveCaptures() {
+  const select = element("sieve-capture");
+  select.replaceChildren(...state.captures.map(item => option(item.id, item.measurement.name)));
+  if (state.current) select.value = state.current.id;
+}
+
+function paintSieveIslands() {
+  const box = element("sieve-islands");
+  if (!state.sieveIslands.length) {
+    box.replaceChildren(make("p", "List the tray islands, then mark the positive samples."));
+    return;
+  }
+  const cards = state.sieveIslands.map(island => {
+    const row = make("label", undefined, "island-choice");
+    if (state.sievePositive.has(island.patch)) row.classList.add("positive");
+    const check = make("input");
+    check.type = "checkbox";
+    check.checked = state.sievePositive.has(island.patch);
+    check.addEventListener("change", () => {
+      if (check.checked) state.sievePositive.add(island.patch);
+      else state.sievePositive.delete(island.patch);
+      paintSieveIslands();
+    });
+    const tag = make("strong", "Island " + island.patch);
+    const meta = make("small", island.cell_count + " cells · bounds " + island.bounds.join(","));
+    row.append(check, tag, meta);
+    return row;
+  });
+  box.replaceChildren(...cards);
+}
+
+async function detectSieveIslands() {
+  if (!state.survey) throw new Error("Open the target survey first.");
+  const captureId = element("sieve-capture").value;
+  if (!captureId) throw new Error("Choose a tray capture.");
+  const data = await fetchJSON(surveyURL("measure"), json({
+    operation: "tray-islands", captures: [captureId], params: sieveParams(), save: false,
+  }));
+  state.sieveIslands = data.report.components.map(item => ({
+    patch: item.patch, cell_count: item.samples, bounds: item.bounds, centre: item.centre,
+  }));
+  state.sievePositive = new Set();
+  state.sievePreview = null;
+  paintSieveIslands();
+  renderSievePreview(null);
+  notice(state.sieveIslands.length + " islands listed. Mark the positive samples to release.");
+}
+
+function sieveRequestBody() {
+  const captureId = element("sieve-capture").value;
+  if (!captureId) throw new Error("Choose a tray capture.");
+  if (!state.sieveIslands.length) throw new Error("List the tray islands first.");
+  if (!state.sievePositive.size) throw new Error("Mark at least one positive sample island.");
+  return {
+    capture_id: captureId,
+    title: element("sieve-title").value || "Sieve grading order",
+    positive_patches: Array.from(state.sievePositive).sort((a, b) => a - b),
+    params: sieveParams(),
+  };
+}
+
+function renderSievePreview(report) {
+  const target = element("sieve-analysis");
+  if (!report) {
+    target.replaceChildren(make("p", "Preview or save an order to see the Pareto-efficient openings and concrete sheet placements."));
+    return;
+  }
+  target.replaceChildren();
+  target.append(make("h3", report.title));
+  const opening = report.opening;
+  const pill = make("div", "Inner opening " + opening.width + " × " + opening.height + " cell edges (perimeter " + report.perimeter_cell_edges + ")", "sieve-opening");
+  target.append(pill);
+  const stats = report.statistics;
+  const metrics = make("div", undefined, "metrics");
+  for (const [name, value] of Object.entries(stats)) {
+    const card = make("div", undefined, "metric");
+    card.append(make("strong", valueLabel(value)), make("small", name.replaceAll("_", " ")));
+    metrics.append(card);
+  }
+  target.append(metrics);
+  const table = make("table", undefined, "frontier-table");
+  table.append(make("caption", "Pareto-efficient perimeter-84 sizes"));
+  const head = make("tr");
+  head.append(...["width", "height", "accepted positives", "leaked controls"].map(t => make("th", t)));
+  table.append(head);
+  for (const row of report.pareto_frontier) {
+    const tr = make("tr");
+    if (row.width === opening.width && row.height === opening.height) tr.classList.add("chosen");
+    tr.append(...[row.width, row.height, row.accepted_positives, row.leaked_controls].map(v => make("td", String(v))));
+    table.append(tr);
+  }
+  target.append(table);
+  if (report.placements?.length) {
+    const grid = make("div", undefined, "placement-grid");
+    for (const item of report.placements) {
+      const card = make("div", undefined, "placement-card good");
+      const p = item.placement;
+      card.append(
+        make("strong", "Island " + item.patch + " passes"),
+        make("p", item.cell_count + " cells · rotate " + valueLabel(p.rotation_deg) + "° · translate " + JSON.stringify(p.translate)),
+        make("small", "used " + p.used_width + " × " + p.used_height),
+      );
+      grid.append(card);
+    }
+    target.append(make("h3", "Concrete placements for released positives"), grid);
+  }
+  target.append(make("p", report.legend));
+}
+
+async function previewSieveOrder() {
+  const body = sieveRequestBody();
+  const data = await fetchJSON(surveyURL("sieve-orders"), json(body));
+  state.sievePreview = data.report;
+  renderSievePreview(data.report);
+  notice("Opening preview ready. Save finding to keep the order.");
+}
+
+async function saveSieveOrder(event) {
+  event.preventDefault();
+  const body = sieveRequestBody();
+  const data = await fetchJSON(surveyURL("sieve-orders"), json(body));
+  state.sievePreview = data.report;
+  renderSievePreview(data.report);
+  await listSieveOrders();
+  await openSieveOrder(data.order.id);
+  showTab("sieve");
+  notice("Sieve order saved.");
+}
+
+async function listSieveOrders() {
+  if (!state.survey) return;
+  const data = await fetchJSON(surveyURL("sieve-orders"));
+  state.sieveOrders = data.orders;
+  element("sieve-count").textContent = data.orders.length || "";
+  const list = element("sieve-order-list");
+  if (!data.orders.length) {
+    list.replaceChildren(make("p", "No sieve orders have been saved."));
+    return;
+  }
+  list.replaceChildren(...data.orders.map(order => {
+    const button = make("button", order.title + " · " + order.specification.opening.width + "×" + order.specification.opening.height);
+    button.setAttribute("aria-pressed", String(state.sieveActive?.id === order.id));
+    button.addEventListener("click", () => openSieveOrder(order.id).catch(err));
+    return button;
+  }));
+}
+
+function statusPill(status) {
+  const pill = make("span", status, "status-pill " + status);
+  return pill;
+}
+
+async function openSieveOrder(orderId) {
+  const order = await fetchJSON("/api/sieve-orders/" + orderId);
+  state.sieveActive = order;
+  const spec = order.specification;
+  const detail = element("sieve-order-detail");
+  detail.hidden = false;
+  detail.replaceChildren();
+  const head = make("div", undefined, "image-toolbar");
+  const title = make("div");
+  title.append(make("h2", order.title), make("p", "Opening " + spec.opening.width + " × " + spec.opening.height + " · " + longDate(order.created_at)));
+  head.append(title, order.receipt ? statusPill(order.receipt.status) : make("span", "No receipt yet"));
+  detail.append(head);
+
+  const report = spec.report;
+  const metrics = make("div", undefined, "metrics");
+  for (const [name, value] of Object.entries(report.statistics)) {
+    const card = make("div", undefined, "metric");
+    card.append(make("strong", valueLabel(value)), make("small", name.replaceAll("_", " ")));
+    metrics.append(card);
+  }
+  detail.append(metrics);
+
+  const placements = make("div", undefined, "placement-grid");
+  for (const item of report.placements) {
+    const card = make("div", undefined, "placement-card good");
+    const p = item.placement;
+    card.append(make("strong", "Positive island " + item.patch),
+      make("p", "rotate " + valueLabel(p.rotation_deg) + "° · translate " + JSON.stringify(p.translate)),
+      make("small", "used " + p.used_width + " × " + p.used_height));
+    placements.append(card);
+  }
+  detail.append(make("h3", "Promised placements"), placements);
+
+  if (order.receipt) renderReceipt(detail, order.receipt);
+  detail.append(receiptForm(order));
+  listSieveOrders();
+}
+
+function renderReceipt(detail, receipt) {
+  const section = make("section", undefined, "review-controls");
+  section.append(make("h3", "Receipt verification"), statusPill(receipt.status), make("p", receipt.detail));
+  if (receipt.breaches?.length) {
+    const list = make("div", undefined, "placement-grid");
+    for (const breach of receipt.breaches) {
+      const card = make("div", undefined, "placement-card bad");
+      card.append(make("strong", "Island " + breach.patch), make("p", breach.issue));
+      list.append(card);
+    }
+    section.append(list);
+  }
+  if (receipt.rechecked?.length) {
+    const table = make("table", undefined, "frontier-table");
+    const head = make("tr");
+    head.append(...["island", "kind", "passes"].map(t => make("th", t)));
+    table.append(head);
+    for (const row of receipt.rechecked) {
+      const tr = make("tr");
+      tr.append(...[row.patch, row.kind, row.passes ? "yes" : "no"].map(v => make("td", String(v))));
+      table.append(tr);
+    }
+    section.append(table);
+  }
+  detail.append(section);
+}
+
+function receiptForm(order) {
+  const form = make("form", undefined, "receipt-form");
+  form.append(make("h3", "Record supplier inner-corner marks"));
+  const grid = make("div", undefined, "receipt-corners");
+  const inputs = [];
+  for (let i = 0; i < 4; i++) {
+    const label = make("label", "Corner " + (i + 1) + " (x, y)");
+    const entry = make("input");
+    entry.placeholder = "x,y";
+    entry.value = order.receipt?.corner_marks?.[i]?.join(",") || "";
+    inputs.push(entry);
+    label.append(entry);
+    grid.append(label);
+  }
+  form.append(grid);
+  const flags = make("div");
+  const missing = make("label", undefined, "check");
+  const missingCheck = make("input");
+  missingCheck.type = "checkbox";
+  missingCheck.checked = Boolean(order.receipt?.missing_corner);
+  missing.append(missingCheck, "A corner mark is missing / frame has unmeasured cells (hold pending)");
+  flags.append(missing);
+  form.append(flags);
+  const button = make("button", "Verify against real opening", "primary");
+  button.type = "submit";
+  form.append(button);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const payload = { missing_corner: missingCheck.checked, frame_measurement_missing: missingCheck.checked };
+    if (!missingCheck.checked) {
+      const marks = [];
+      for (const entry of inputs) {
+        const parts = entry.value.split(",").map(text => text.trim());
+        if (parts.length !== 2 || parts.some(part => !Number.isFinite(Number(part)))) {
+          throw new Error("Enter all four corners as x,y numbers, or mark the evidence as pending.");
+        }
+        marks.push(parts.map(Number));
+      }
+      payload.corner_marks = marks;
+    }
+    const updated = await fetchJSON("/api/sieve-orders/" + order.id + "/receipt", json(payload));
+    await openSieveOrder(updated.id);
+    notice("Receipt recorded as " + updated.receipt.status + ".");
+  });
+  return form;
+}
+
 boot().catch(err);

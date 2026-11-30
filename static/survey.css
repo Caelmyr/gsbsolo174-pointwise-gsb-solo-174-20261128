@@ -124,3 +124,27 @@ dialog label{display:block;margin:9px 0}
 #control-patches{margin:9px 0;display:grid;gap:7px}
 .control-patch-fields{display:grid;gap:5px;grid-template-columns:1fr;min-width:0}
 .control-patch-fields > :is(button,select,input){width:100%}
+
+.sieve-builder{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:16px;align-items:start}
+.sieve-form{background:var(--paper);border:1px solid var(--line);border-radius:5px;padding:14px;display:grid;gap:10px}
+.island-list{max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:4px;padding:6px;display:grid;gap:5px}
+.island-choice{display:flex;align-items:center;gap:9px;font-size:12px;padding:5px;border:1px solid var(--line);border-radius:3px}
+.island-choice.positive{border-color:#6b96b5;background:#dfebf7}
+.island-choice strong{font-variant-numeric:tabular-nums}
+.island-choice small{color:var(--soft);margin-left:auto}
+.sieve-analysis{background:var(--paper);border:1px solid var(--line);border-radius:5px;padding:14px;min-height:120px}
+.sieve-opening{display:inline-block;padding:9px 13px;background:#e8efe4;border:1px solid var(--line);border-radius:5px;margin:8px 0;font-size:16px;font-weight:650}
+.frontier-table{border-collapse:collapse;width:100%;font-size:11px;margin-top:8px}
+.frontier-table th,.frontier-table td{padding:5px;border-top:1px solid var(--line);text-align:left;font-variant-numeric:tabular-nums}
+.frontier-table tr.chosen{background:var(--foam);font-weight:650}
+.placement-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:7px;margin-top:9px}
+.placement-card{border:1px solid var(--line);border-radius:4px;padding:8px;font-size:11px;background:var(--paper)}
+.placement-card.bad{border-color:#b78a72;background:#f6e7e1}
+.placement-card.good{border-color:#7fa087;background:#e8efe4}
+.receipt-form{display:grid;gap:9px;background:var(--paper);border:1px solid var(--line);border-radius:5px;padding:14px;margin-top:12px}
+.receipt-corners{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.status-pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:650}
+.status-pill.verified{background:#dcebdd;color:#2c5a37}
+.status-pill.rejected{background:#f6ddd7;color:#8c3625}
+.status-pill.pending{background:#f2ecd6;color:#7a6420}
+@media(max-width:860px){.sieve-builder{grid-template-columns:minmax(0,1fr)}}

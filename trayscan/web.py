@@ -18,12 +18,19 @@ from .intake import commit_capture_batch, example_manifest, stage_capture_batch
 from .restore import create_restored_survey, receipt
 from .survey_index import GROUPS, REVIEW_OPTIONS, event_timeline, search_saved
 from .operations import TOOLS, compute, known_operation, reproduce
+from .sieve_orders import create_order, record_receipt
 from .colour import inspect_point
 from .render import LAYERS, PALETTES, inspection_view, png_bytes, result_image
 from .reviews import change_status, review_directory
 from .spot_sheet import contact_sheet, replay_spots
 from .store import BrokenEvidence, MissingRecord, StaleRecord, WorkspaceStore
-from .values import InputError, boolean, integer, mapping, sequence, text_value
+from .values import InputError, boolean, integer, mapping, record_id, sequence, text_value
+
+
+def record_id_required(value, label):
+    if not isinstance(value, str):
+        raise InputError(f"Choose a {label}.")
+    return record_id(value, label)
 
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -352,6 +359,25 @@ def create_app(data_root=None):
         spots = store.spot_readings(capture_id)
         return jsonify(replay_spots(store.load_frame(capture), spots))
 
+    @app.post("/api/workspaces/<workspace_id>/sieve-orders")
+    def sieve_order_create(workspace_id):
+        store.find_workspace(workspace_id)
+        data = payload()
+        capture_id = record_id_required(data.get("capture_id"), "capture")
+        order, report = create_order(store, workspace_id, capture_id, data)
+        return jsonify({"order": order, "report": report}), 201
+
+    @app.get("/api/workspaces/<workspace_id>/sieve-orders")
+    def sieve_order_list(workspace_id):
+        return jsonify(orders=store.list_sieve_orders(workspace_id))
+
+    @app.get("/api/sieve-orders/<order_id>")
+    def sieve_order_read(order_id):
+        return jsonify(store.find_sieve_order(order_id))
+
+    @app.post("/api/sieve-orders/<order_id>/receipt")
+    def sieve_order_receipt(order_id):
+        return jsonify(record_receipt(store, order_id, payload())), 201
 
     return app
 

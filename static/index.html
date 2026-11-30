@@ -39,6 +39,7 @@
       <nav class="tabs" aria-label="Workbench views">
         <button id="measure-tab" aria-current="page">Measure</button>
         <button id="results-tab">Saved findings <span id="result-count"></span></button>
+        <button id="sieve-tab">Sieve orders <span id="sieve-count"></span></button>
         <button id="exchange-tab">Exchange</button>
       </nav>
       <section id="measure-panel">
@@ -97,6 +98,28 @@
             <label>Table<select id="table-choice"></select></label><a id="download-table">Download table</a>
           </div>
         </article>
+      </section>
+      <section id="sieve-panel" hidden>
+        <section class="section-head">
+          <h2>Sieve grading orders</h2>
+          <p>Choose positive-sample islands from the Original tray material islands list. The opening uses a perimeter of 84 cell edges with positive-integer sides.</p>
+        </section>
+        <div class="sieve-builder">
+          <form id="sieve-form" class="sieve-form">
+            <label>Capture<select id="sieve-capture" required></select></label>
+            <label>Order name<input id="sieve-title" maxlength="100" value="Sieve grading order" required></label>
+            <label>Material light minimum<input id="sieve-light" type="number" value="0.45" step="any" min="0.005" max="0.95" required></label>
+            <label>Minimum island cells<input id="sieve-min" type="number" value="5" step="1" min="1" max="15000" required></label>
+            <button type="button" id="sieve-detect">List islands</button>
+            <div id="sieve-islands" class="island-list"></div>
+            <div class="tool-actions"><button type="button" id="sieve-preview">Preview opening</button><button type="submit" class="primary">Save finding</button></div>
+          </form>
+          <div id="sieve-analysis" class="sieve-analysis"></div>
+        </div>
+        <hr>
+        <section class="section-head"><h2>Saved sieve orders</h2><p>Reopen an order to verify the delivered parallelogram opening against the promised pass/block decisions.</p></section>
+        <div id="sieve-order-list" class="findings"></div>
+        <article id="sieve-order-detail" hidden></article>
       </section>
       <section id="exchange-panel" hidden>
         <section class="section-head"><h2>Evidence exchange</h2><p>Package selected findings with their source photographs for a field handoff.</p></section>
